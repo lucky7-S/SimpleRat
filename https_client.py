@@ -2,25 +2,28 @@ import os
 import ssl
 import json
 import urllib.request
+import uuid
 from datetime import datetime
+import time
 
 SERVER_BASE = "https://localhost:8443"
+
+# Unique client ID (persistent across runs if desired)
+CLIENT_ID = str(uuid.uuid4())
 
 
 def get_command():
     """
-    Long-poll the server for a command.
+    Long-poll server for command.
     """
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_3
-    # Allow self-signed certs for testing
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
 
+    url = f"{SERVER_BASE}/cmd?id={CLIENT_ID}"
     try:
-        with urllib.request.urlopen(
-            f"{SERVER_BASE}/cmd", context=context, timeout=65
-        ) as resp:
+        with urllib.request.urlopen(url, context=context, timeout=65) as resp:
             if resp.status == 200:
                 return resp.read().decode().strip()
     except Exception:
@@ -52,19 +55,18 @@ def send_listing(listing):
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
 
-    req = urllib.request.Request(
-        f"{SERVER_BASE}/report",
-        data=payload,
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-
-    with urllib.request.urlopen(req, context=context) as resp:
-        print("[+] Report sent:", resp.read().decode())
+    url = f"{SERVER_BASE}/report?id={CLIENT_ID}"
+    req = urllib.request.Request(url, data=payload, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, context=context) as resp:
+            print("[+] Report sent:", resp.read().decode())
+    except Exception as e:
+        print("[!] Failed to send report:", e)
 
 
 def main():
-    print("[*] Client started (waiting for commands)")
+    print(f"[*] Client started with ID {CLIENT_ID}")
     while True:
         cmd = get_command()
         if cmd == "ls":
@@ -73,6 +75,7 @@ def main():
             send_listing(listing)
         elif cmd:
             print(f"[!] Unknown command: {cmd}")
+        time.sleep(1)
 
 
 if __name__ == "__main__":
