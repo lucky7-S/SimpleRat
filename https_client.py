@@ -1,103 +1,98 @@
-#!/usr/bin/env python3
-"""
-Simple HTTPS client that establishes TLS communication with a specified IP.
-"""
-
-import socket
+import os
 import ssl
+import json
+import urllib.request
+from datetime import datetime
+
+SERVER_BASE = "https://localhost:8443"
 
 
-def send_message(tls_sock, host: str, message: str, path: str = "/") -> str:
-    """Send a single message and read the response."""
-    request = (
-        f"POST {path} HTTP/1.1\r\n"
-        f"Host: {host}\r\n"
-        f"Content-Type: text/plain\r\n"
-        f"Content-Length: {len(message)}\r\n"
-        f"Connection: keep-alive\r\n"
-        f"\r\n"
-        f"{message}"
-    )
-    tls_sock.sendall(request.encode("utf-8"))
-
-    # Read response headers to get Content-Length
-    response = b""
-    while b"\r\n\r\n" not in response:
-        chunk = tls_sock.recv(1)
-        if not chunk:
-            break
-        response += chunk
-
-    headers, _, body = response.partition(b"\r\n\r\n")
-    content_length = 0
-    for line in headers.decode().split("\r\n"):
-        if line.lower().startswith("content-length:"):
-            content_length = int(line.split(":", 1)[1].strip())
-            break
-
-    # Read remaining body
-    while len(body) < content_length:
-        chunk = tls_sock.recv(content_length - len(body))
-        if not chunk:
-            break
-        body += chunk
-
-    return body.decode("utf-8", errors="replace")
-
-
-def connect_https(host: str, port: int = 443, path: str = "/"):
+def get_command():
     """
-    Establish a persistent HTTPS connection.
-
-    Args:
-        host: IP address or hostname to connect to
-        port: Port number (default 443)
-        path: Resource path to request (default "/")
+    Long-poll the server for a command.
+    Blocks until command is received or server times out.
     """
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+
+    # Testing only: allow self-signed certs
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
 
-    with socket.create_connection((host, port), timeout=30) as sock:
-        with context.wrap_socket(sock, server_hostname=host) as tls_sock:
-            print(f"TLS handshake complete with {host}:{port}")
-            print(f"TLS version: {tls_sock.version()}")
-            print(f"Cipher: {tls_sock.cipher()[0]}")
-            print("-" * 50)
+    try:
+        with urllib.request.urlopen(
+            f"{SERVER_BASE}/cmd",
+            context=context,
+            timeout=35
+        ) as response:
+            if response.status == 200:
+                return response.read().decode().strip()
+    except Exception:
+        pass
 
-            # Send initial ESTABLISHED message
-            response = send_message(tls_sock, host, "ESTABLISHED", path)
-            print(f"Server: {response}")
+    return None
 
-            # Keep connection open for ongoing communication
-            while True:
-                try:
-                    msg = input("You: ")
-                    if msg.lower() == "quit":
-                        print("Closing connection.")
-                        break
-                    response = send_message(tls_sock, host, msg, path)
-                    print(f"Server: {response}")
-                except KeyboardInterrupt:
-                    print("\nClosing connection.")
-                    break
+
+def list_local_directory(path="."):
+    """
+    Perform a local directory listing.
+    """
+    entries = []
+
+    with os.scandir(path) as it:
+        for entry in it:
+            stat = entry.stat()
+            entries.append({
+                "name": entry.name,
+                "is_dir": entry.is_dir(),
+                "size": stat.st_size,
+                "mtime": datetime.fromtimestamp(
+                    stat.st_mtime
+                ).strftime("%Y-%m-%d %H:%M:%S"),
+            })
+
+    return entries
+
+
+def send_listing(listing):
+    """
+    Send directory listing back to server.
+    """
+    payload = json.dumps(listing).encode()
+
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+
+    request = urllib.request.Request(
+        f"{SERVER_BASE}/report",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+
+    with urllib.request.urlopen(request, context=context) as response:
+        print("[+] Server response:", response.read().decode())
 
 
 def main():
-    TARGET_IP = "127.0.0.1"
-    TARGET_PORT = 443
-    TARGET_PATH = "/"
+    """
+    Main agent loop.
+    Client only acts when server sends a command.
+    """
+    print("[*] Client started (long polling enabled)")
 
-    try:
-        connect_https(TARGET_IP, TARGET_PORT, TARGET_PATH)
-    except ssl.SSLError as e:
-        print(f"TLS error: {e}")
-    except socket.timeout:
-        print("Connection timed out")
-    except ConnectionRefusedError:
-        print("Connection refused")
-    except Exception as e:
-        print(f"Error: {e}")
+    while True:
+        command = get_command()
+
+        if command == "ls":
+            print("[*] Received 'ls' command")
+            listing = list_local_directory(".")
+            send_listing(listing)
+
+        elif command:
+            print(f"[!] Unknown command: {command}")
 
 
 if __name__ == "__main__":
