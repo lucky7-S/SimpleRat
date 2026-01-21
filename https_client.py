@@ -9,7 +9,7 @@ import ssl
 
 def connect_https(host: str, port: int = 443, path: str = "/") -> str:
     """
-    Establish an HTTPS connection to the specified host and fetch a resource.
+    Establish an HTTPS connection and send ESTABLISHED via POST.
 
     Args:
         host: IP address or hostname to connect to
@@ -19,38 +19,34 @@ def connect_https(host: str, port: int = 443, path: str = "/") -> str:
     Returns:
         Response from the server
     """
-    # Create a default SSL context for secure connections
     context = ssl.create_default_context()
 
-    # Create a raw TCP socket
     with socket.create_connection((host, port), timeout=10) as sock:
-        # Wrap the socket with TLS
         with context.wrap_socket(sock, server_hostname=host) as tls_sock:
-            # Build a simple HTTP/1.1 GET request
+            print(f"TLS handshake complete with {host}:{port}")
+            print(f"TLS version: {tls_sock.version()}")
+            print(f"Cipher: {tls_sock.cipher()[0]}")
+            print("-" * 50)
+
+            body = "ESTABLISHED"
             request = (
-                f"GET {path} HTTP/1.1\r\n"
+                f"POST {path} HTTP/1.1\r\n"
                 f"Host: {host}\r\n"
+                f"Content-Type: text/plain\r\n"
+                f"Content-Length: {len(body)}\r\n"
                 f"Connection: close\r\n"
-                f"User-Agent: SimpleTLSClient/1.0\r\n"
                 f"\r\n"
+                f"{body}"
             )
 
-            # Send the request
             tls_sock.sendall(request.encode("utf-8"))
 
-            # Receive the response
             response = b""
             while True:
                 chunk = tls_sock.recv(4096)
                 if not chunk:
                     break
                 response += chunk
-
-            # Print TLS connection info
-            print(f"Connected to: {host}:{port}")
-            print(f"TLS version: {tls_sock.version()}")
-            print(f"Cipher: {tls_sock.cipher()[0]}")
-            print("-" * 50)
 
             return response.decode("utf-8", errors="replace")
 
